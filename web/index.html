@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Volatility Surface Analyzer</title>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --black: #000000;
+            --dark: #0a0a0a;
+            --dark-gray: #141414;
+            --mid-gray: #1a1a1a;
+            --light-gray: #2a2a2a;
+            --text: #e0e0e0;
+            --text-dim: #888888;
+            --maroon: #861F41;
+            --maroon-light: #a62d52;
+            --maroon-dim: #5a1530;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background-color: var(--black);
+            color: var(--text);
+            min-height: 100vh;
+        }
+
+        /* Landing / Search Screen */
+        .landing {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .landing.hidden {
+            display: none;
+        }
+
+        .logo {
+            font-size: 14px;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 60px;
+        }
+
+        .search-container {
+            width: 100%;
+            max-width: 500px;
+        }
+
+        .search-box {
+            width: 100%;
+            padding: 18px 24px;
+            font-size: 18px;
+            background: var(--dark-gray);
+            border: 1px solid var(--light-gray);
+            border-radius: 8px;
+            color: var(--text);
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .search-box::placeholder {
+            color: var(--text-dim);
+        }
+
+        .search-box:focus {
+            border-color: var(--maroon);
+            box-shadow: 0 0 0 3px var(--maroon-dim);
+        }
+
+        .search-hint {
+            margin-top: 12px;
+            font-size: 13px;
+            color: var(--text-dim);
+            text-align: center;
+        }
+
+        /* Results Screen */
+        .results {
+            display: none;
+            padding: 0;
+        }
+
+        .results.visible {
+            display: block;
+        }
+
+        /* Header */
+        .header {
+            position: sticky;
+            top: 0;
+            background: var(--black);
+            border-bottom: 1px solid var(--light-gray);
+            padding: 16px 24px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            z-index: 100;
+        }
+
+        .header-search {
+            flex: 1;
+            max-width: 400px;
+        }
+
+        .header-search input {
+            width: 100%;
+            padding: 12px 16px;
+            font-size: 15px;
+            background: var(--dark-gray);
+            border: 1px solid var(--light-gray);
+            border-radius: 6px;
+            color: var(--text);
+            outline: none;
+        }
+
+        .header-search input:focus {
+            border-color: var(--maroon);
+        }
+
+        .ticker-display {
+            font-size: 24px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .ticker-display span {
+            color: var(--maroon);
+        }
+
+        /* Loading */
+        .loading {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 60vh;
+        }
+
+        .loading.visible {
+            display: flex;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid var(--light-gray);
+            border-top-color: var(--maroon);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .loading-text {
+            margin-top: 16px;
+            color: var(--text-dim);
+            font-size: 14px;
+        }
+
+        /* Content */
+        .content {
+            display: none;
+            padding: 24px;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .content.visible {
+            display: block;
+        }
+
+        /* Chart Sections */
+        .chart-section {
+            margin-bottom: 32px;
+        }
+
+        .section-title {
+            font-size: 13px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 16px;
+            padding-left: 4px;
+            border-left: 2px solid var(--maroon);
+            padding-left: 12px;
+        }
+
+        .chart-container {
+            background: var(--dark-gray);
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid var(--light-gray);
+        }
+
+        .chart-container > div {
+            width: 100% !important;
+        }
+
+        /* Mispricing Section */
+        .mispricing-section {
+            margin-bottom: 32px;
+        }
+
+        .mispricing-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 16px;
+        }
+
+        .mispricing-card {
+            background: var(--dark-gray);
+            border: 1px solid var(--light-gray);
+            border-radius: 8px;
+            padding: 16px;
+            transition: border-color 0.2s;
+        }
+
+        .mispricing-card:hover {
+            border-color: var(--maroon);
+        }
+
+        .mispricing-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+
+        .mispricing-strike {
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        .mispricing-type {
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-dim);
+        }
+
+        .signal-badge {
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+
+        .signal-cheap {
+            background: rgba(34, 197, 94, 0.15);
+            color: #22c55e;
+            border: 1px solid rgba(34, 197, 94, 0.3);
+        }
+
+        .signal-rich {
+            background: rgba(239, 68, 68, 0.15);
+            color: #ef4444;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .mispricing-details {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            font-size: 13px;
+        }
+
+        .mispricing-detail {
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .detail-label {
+            color: var(--text-dim);
+        }
+
+        .detail-value {
+            font-weight: 500;
+        }
+
+        .spread-value {
+            color: var(--maroon-light);
+            font-weight: 600;
+        }
+
+        .no-mispricings {
+            text-align: center;
+            padding: 40px;
+            color: var(--text-dim);
+            background: var(--dark-gray);
+            border-radius: 8px;
+            border: 1px solid var(--light-gray);
+        }
+
+        /* Details Section */
+        .details-section {
+            margin-bottom: 32px;
+        }
+
+        .details-toggle {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--dark-gray);
+            border: 1px solid var(--light-gray);
+            border-radius: 8px;
+            padding: 14px 20px;
+            color: var(--text);
+            font-size: 14px;
+            cursor: pointer;
+            transition: border-color 0.2s;
+            width: 100%;
+            text-align: left;
+        }
+
+        .details-toggle:hover {
+            border-color: var(--maroon);
+        }
+
+        .details-toggle .arrow {
+            transition: transform 0.2s;
+            color: var(--maroon);
+        }
+
+        .details-toggle.expanded .arrow {
+            transform: rotate(90deg);
+        }
+
+        .details-content {
+            display: none;
+            margin-top: 16px;
+            background: var(--dark-gray);
+            border: 1px solid var(--light-gray);
+            border-radius: 8px;
+            padding: 24px;
+        }
+
+        .details-content.visible {
+            display: block;
+        }
+
+        .details-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 24px;
+        }
+
+        .detail-block {
+            padding: 16px;
+            background: var(--mid-gray);
+            border-radius: 6px;
+        }
+
+        .detail-block-title {
+            font-size: 11px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 8px;
+        }
+
+        .detail-block-value {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .detail-block-sub {
+            font-size: 13px;
+            color: var(--text-dim);
+            margin-top: 4px;
+        }
+
+        .vol-regime {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 1px;
+            margin-top: 8px;
+        }
+
+        .vol-low { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
+        .vol-normal { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
+        .vol-elevated { background: rgba(234, 179, 8, 0.15); color: #eab308; }
+        .vol-high { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+
+        /* Error */
+        .error-message {
+            display: none;
+            text-align: center;
+            padding: 60px 20px;
+            color: #ef4444;
+        }
+
+        .error-message.visible {
+            display: block;
+        }
+
+        .error-title {
+            font-size: 18px;
+            margin-bottom: 8px;
+        }
+
+        .error-detail {
+            color: var(--text-dim);
+            font-size: 14px;
+        }
+
+        /* Footer spacing */
+        .footer-space {
+            height: 60px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Landing Screen -->
+    <div class="landing" id="landing">
+        <div class="logo">Volatility Surface Analyzer</div>
+        <div class="search-container">
+            <input
+                type="text"
+                class="search-box"
+                id="mainSearch"
+                placeholder="Enter ticker symbol"
+                autocomplete="off"
+                spellcheck="false"
+            >
+            <div class="search-hint">Press Enter to analyze</div>
+        </div>
+    </div>
+
+    <!-- Results Screen -->
+    <div class="results" id="results">
+        <!-- Header -->
+        <div class="header">
+            <div class="ticker-display" id="tickerDisplay"></div>
+            <div class="header-search">
+                <input
+                    type="text"
+                    id="headerSearch"
+                    placeholder="Search another ticker"
+                    autocomplete="off"
+                    spellcheck="false"
+                >
+            </div>
+        </div>
+
+        <!-- Loading State -->
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <div class="loading-text">Analyzing volatility surface...</div>
+        </div>
+
+        <!-- Error State -->
+        <div class="error-message" id="error">
+            <div class="error-title">Analysis Failed</div>
+            <div class="error-detail" id="errorDetail"></div>
+        </div>
+
+        <!-- Content -->
+        <div class="content" id="content">
+            <!-- Volatility Surface -->
+            <div class="chart-section">
+                <div class="section-title">Volatility Surface</div>
+                <div class="chart-container" id="surfaceChart"></div>
+            </div>
+
+            <!-- Volatility Skew -->
+            <div class="chart-section">
+                <div class="section-title">Volatility Skew</div>
+                <div class="chart-container" id="skewChart"></div>
+            </div>
+
+            <!-- Term Structure -->
+            <div class="chart-section">
+                <div class="section-title">Term Structure</div>
+                <div class="chart-container" id="termChart"></div>
+            </div>
+
+            <!-- Mispricing Analysis -->
+            <div class="mispricing-section">
+                <div class="section-title">Mispricing Analysis</div>
+                <div id="mispricingContainer"></div>
+            </div>
+
+            <!-- Details Toggle -->
+            <div class="details-section">
+                <button class="details-toggle" id="detailsToggle">
+                    <span class="arrow">&#9654;</span>
+                    <span>Details</span>
+                </button>
+                <div class="details-content" id="detailsContent">
+                    <div class="details-grid" id="detailsGrid"></div>
+                </div>
+            </div>
+
+            <div class="footer-space"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:5000';
+
+        // DOM Elements
+        const landing = document.getElementById('landing');
+        const results = document.getElementById('results');
+        const mainSearch = document.getElementById('mainSearch');
+        const headerSearch = document.getElementById('headerSearch');
+        const tickerDisplay = document.getElementById('tickerDisplay');
+        const loading = document.getElementById('loading');
+        const content = document.getElementById('content');
+        const error = document.getElementById('error');
+        const errorDetail = document.getElementById('errorDetail');
+        const detailsToggle = document.getElementById('detailsToggle');
+        const detailsContent = document.getElementById('detailsContent');
+
+        // Chart config for dark theme
+        const chartConfig = {
+            responsive: true,
+            displayModeBar: true,
+            displaylogo: false,
+            modeBarButtonsToRemove: ['lasso2d', 'select2d']
+        };
+
+        const darkLayout = {
+            paper_bgcolor: '#141414',
+            plot_bgcolor: '#1a1a1a',
+            font: { color: '#e0e0e0' },
+            margin: { l: 50, r: 30, t: 30, b: 50 }
+        };
+
+        // Event Listeners
+        mainSearch.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const ticker = mainSearch.value.trim().toUpperCase();
+                if (ticker) analyzeTicker(ticker);
+            }
+        });
+
+        headerSearch.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const ticker = headerSearch.value.trim().toUpperCase();
+                if (ticker) {
+                    headerSearch.value = '';
+                    analyzeTicker(ticker);
+                }
+            }
+        });
+
+        detailsToggle.addEventListener('click', () => {
+            detailsToggle.classList.toggle('expanded');
+            detailsContent.classList.toggle('visible');
+        });
+
+        // Main Analysis Function
+        async function analyzeTicker(ticker) {
+            // Show results screen
+            landing.classList.add('hidden');
+            results.classList.add('visible');
+
+            // Update display
+            tickerDisplay.innerHTML = `<span>${ticker}</span>`;
+
+            // Show loading
+            loading.classList.add('visible');
+            content.classList.remove('visible');
+            error.classList.remove('visible');
+
+            try {
+                const response = await fetch(`${API_URL}/api/analyze`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ticker })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Analysis failed');
+                }
+
+                const data = await response.json();
+                renderResults(data);
+
+            } catch (err) {
+                loading.classList.remove('visible');
+                error.classList.add('visible');
+                errorDetail.textContent = err.message;
+            }
+        }
+
+        function renderResults(data) {
+            loading.classList.remove('visible');
+            content.classList.add('visible');
+
+            // Render charts
+            renderChart('surfaceChart', data.charts.surface, true);
+            renderChart('skewChart', data.charts.skew);
+            renderChart('termChart', data.charts.term_structure);
+
+            // Render mispricings
+            renderMispricings(data.mispricings);
+
+            // Render details
+            renderDetails(data.metrics);
+        }
+
+        function renderChart(containerId, chartData, is3D = false) {
+            const container = document.getElementById(containerId);
+
+            if (!chartData || !chartData.data) {
+                container.innerHTML = '<div style="padding: 40px; text-align: center; color: #888;">No data available</div>';
+                return;
+            }
+
+            const layout = { ...chartData.layout, ...darkLayout };
+
+            if (is3D && layout.scene) {
+                layout.scene.xaxis = { ...layout.scene.xaxis, gridcolor: '#333', zerolinecolor: '#333' };
+                layout.scene.yaxis = { ...layout.scene.yaxis, gridcolor: '#333', zerolinecolor: '#333' };
+                layout.scene.zaxis = { ...layout.scene.zaxis, gridcolor: '#333', zerolinecolor: '#333' };
+            } else {
+                layout.xaxis = { ...layout.xaxis, gridcolor: '#333', zerolinecolor: '#333' };
+                layout.yaxis = { ...layout.yaxis, gridcolor: '#333', zerolinecolor: '#333' };
+            }
+
+            if (layout.legend) {
+                layout.legend.bgcolor = 'rgba(0,0,0,0.5)';
+                layout.legend.bordercolor = '#861F41';
+            }
+
+            Plotly.newPlot(containerId, chartData.data, layout, chartConfig);
+        }
+
+        function renderMispricings(mispricings) {
+            const container = document.getElementById('mispricingContainer');
+
+            if (!mispricings || mispricings.length === 0) {
+                container.innerHTML = '<div class="no-mispricings">No significant mispricings detected</div>';
+                return;
+            }
+
+            // Show top 8 mispricings
+            const topMispricings = mispricings.slice(0, 8);
+
+            container.innerHTML = `
+                <div class="mispricing-grid">
+                    ${topMispricings.map(m => `
+                        <div class="mispricing-card">
+                            <div class="mispricing-header">
+                                <div>
+                                    <div class="mispricing-strike">$${m.strike.toFixed(2)}</div>
+                                    <div class="mispricing-type">${m.type} / ${m.dte}d</div>
+                                </div>
+                                <div class="signal-badge signal-${m.signal.toLowerCase()}">${m.signal}</div>
+                            </div>
+                            <div class="mispricing-details">
+                                <div class="mispricing-detail">
+                                    <span class="detail-label">Market IV</span>
+                                    <span class="detail-value">${m.market_iv.toFixed(1)}%</span>
+                                </div>
+                                <div class="mispricing-detail">
+                                    <span class="detail-label">Model IV</span>
+                                    <span class="detail-value">${m.model_iv.toFixed(1)}%</span>
+                                </div>
+                                <div class="mispricing-detail">
+                                    <span class="detail-label">Spread</span>
+                                    <span class="detail-value spread-value">${m.spread > 0 ? '+' : ''}${m.spread.toFixed(1)}%</span>
+                                </div>
+                                <div class="mispricing-detail">
+                                    <span class="detail-label">Bid/Ask</span>
+                                    <span class="detail-value">${m.bid.toFixed(2)} / ${m.ask.toFixed(2)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderDetails(metrics) {
+            if (!metrics) return;
+
+            const volRegimeClass = {
+                'LOW': 'vol-low',
+                'NORMAL': 'vol-normal',
+                'ELEVATED': 'vol-elevated',
+                'HIGH': 'vol-high'
+            }[metrics.vol_regime] || 'vol-normal';
+
+            document.getElementById('detailsGrid').innerHTML = `
+                <div class="detail-block">
+                    <div class="detail-block-title">Spot Price</div>
+                    <div class="detail-block-value">$${metrics.spot_price.toFixed(2)}</div>
+                </div>
+                <div class="detail-block">
+                    <div class="detail-block-title">Total Options</div>
+                    <div class="detail-block-value">${metrics.total_options.toLocaleString()}</div>
+                    <div class="detail-block-sub">${metrics.num_expiries} expiries</div>
+                </div>
+                <div class="detail-block">
+                    <div class="detail-block-title">Front Month</div>
+                    <div class="detail-block-value">${metrics.front_dte}d</div>
+                    <div class="detail-block-sub">${metrics.front_expiry}</div>
+                </div>
+                <div class="detail-block">
+                    <div class="detail-block-title">ATM Implied Vol</div>
+                    <div class="detail-block-value">${metrics.front_month_atm_iv.toFixed(1)}%</div>
+                    <div class="vol-regime ${volRegimeClass}">${metrics.vol_regime}</div>
+                </div>
+                <div class="detail-block">
+                    <div class="detail-block-title">25D Skew</div>
+                    <div class="detail-block-value">${metrics.skew_25d >= 0 ? '+' : ''}${metrics.skew_25d.toFixed(2)}</div>
+                    <div class="detail-block-sub">vol points</div>
+                </div>
+                <div class="detail-block">
+                    <div class="detail-block-title">Term Slope</div>
+                    <div class="detail-block-value">${metrics.term_slope >= 0 ? '+' : ''}${metrics.term_slope.toFixed(2)}</div>
+                    <div class="detail-block-sub">annualized</div>
+                </div>
+            `;
+        }
+
+        // Focus search on load
+        mainSearch.focus();
+    </script>
+</body>
+</html>
