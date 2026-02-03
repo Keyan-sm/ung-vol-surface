@@ -100,13 +100,22 @@ def calc_iv(price, S, K, T, r, option_type='call', tol=1e-6, max_iter=100):
     return iv_mid  # Return best estimate
 
 
-def calc_iv_vectorized(df, spot, r=0.05):
+def calc_iv_vectorized(df, spot, r=0.05, use_mid_price=True):
     """
-    Calculate IV for entire DataFrame using lastPrice.
+    Calculate IV for entire DataFrame.
+
+    Parameters:
+    - use_mid_price: If True, use bid/ask mid (executable). If False, use lastPrice.
     """
     ivs = []
     for _, row in df.iterrows():
-        price = row.get('lastPrice', row.get('mid', 0))
+        if use_mid_price:
+            # Use executable market price (bid/ask mid)
+            price = row.get('mid', 0)
+        else:
+            # Use last traded price (may be stale)
+            price = row.get('lastPrice', row.get('mid', 0))
+
         if pd.isna(price) or price <= 0:
             ivs.append(np.nan)
             continue
@@ -355,12 +364,13 @@ def get_ung_option_chain(use_sample=False, csv_path=None, spot=None):
         # Clean up column names
         df = df.rename(columns={
             'impliedVolatility': 'IV_yfinance',
-            'openInterest': 'OI'
+            'openInterest': 'OI',
+            'lastTradeDate': 'lastTradeDate'
         })
 
-        # Calculate IV manually from lastPrice using Black-Scholes
-        print("    Calculating IV from lastPrice using Black-Scholes...")
-        df['IV_calculated'] = calc_iv_vectorized(df, spot, r=0.05)
+        # Calculate IV from bid/ask mid (executable prices)
+        print("    Calculating IV from bid/ask mid using Black-Scholes...")
+        df['IV_calculated'] = calc_iv_vectorized(df, spot, r=0.05, use_mid_price=True)
 
         n_calc_valid = df['IV_calculated'].notna().sum()
         print(f"    Calculated IVs valid: {n_calc_valid}/{len(df)}")
@@ -391,9 +401,14 @@ def get_ung_option_chain(use_sample=False, csv_path=None, spot=None):
         return generate_sample_option_data(spot=spot or 14.50)
 
 
-def filter_options_for_fitting(df, min_volume=0, min_oi=0, max_spread_pct=None):
+def filter_options_for_fitting(df, min_volume=0, min_oi=0, max_last_trade_age_days=None):
     """
-    Filter options for SVI fitting based on liquidity criteria.
+    Filter options for SVI fitting based on liquidity and freshness criteria.
+
+    Parameters:
+    - min_volume: Minimum volume (set to 0 to disable)
+    - min_oi: Minimum open interest (set to 0 to disable)
+    - max_last_trade_age_days: Maximum age of last trade in days (set to None to disable)
     """
     mask = (
         df['has_iv'] &
@@ -404,8 +419,12 @@ def filter_options_for_fitting(df, min_volume=0, min_oi=0, max_spread_pct=None):
         (df['DTE'] > 0)      # Not expired
     )
 
-    if max_spread_pct is not None:
-        mask &= (df['spread'] / df['mid'] < max_spread_pct)
+    # Freshness filter: exclude options with stale last trade dates
+    if max_last_trade_age_days is not None and 'lastTradeDate' in df.columns:
+        now = pd.Timestamp.now(tz='UTC')
+        df['lastTradeDate_dt'] = pd.to_datetime(df['lastTradeDate'], utc=True, errors='coerce')
+        trade_age_days = (now - df['lastTradeDate_dt']).dt.total_seconds() / 86400
+        mask &= (trade_age_days <= max_last_trade_age_days) | df['lastTradeDate_dt'].isna()
 
     return df[mask].copy()
 
@@ -562,16 +581,21 @@ def calibrate_svi_slice(k, market_iv, T, weights=None):
     return params, fit_quality
 
 
-def calibrate_full_surface(df):
+def calibrate_full_surface(df, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Calibrate SVI for all expiries.
     Returns dict of parameters keyed by expiration date.
+
+    Parameters:
+    - min_volume: Minimum volume filter
+    - min_oi: Minimum open interest filter
+    - max_last_trade_age_days: Maximum age of last trade (None to disable)
     """
     surface_params = {}
     fit_qualities = {}
 
     # Filter for fitting
-    fit_df = filter_options_for_fitting(df)
+    fit_df = filter_options_for_fitting(df, min_volume, min_oi, max_last_trade_age_days)
 
     # Group by expiration
     for exp, group in fit_df.groupby('expiration'):
@@ -651,7 +675,7 @@ def interpolate_surface(K, T, spot, surface_params):
 # 3. VISUALIZATION
 # =============================================================================
 
-def create_3d_surface_plot(df, surface_params, spot):
+def create_3d_surface_plot(df, surface_params, spot, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create 3D mesh plot of volatility surface.
     X = moneyness (K/S), Y = DTE, Z = IV
@@ -691,7 +715,7 @@ def create_3d_surface_plot(df, surface_params, spot):
     ))
 
     # Add market data points
-    fit_df = filter_options_for_fitting(df)
+    fit_df = filter_options_for_fitting(df, min_volume, min_oi, max_last_trade_age_days)
     if len(fit_df) > 0:
         # Color by liquidity (log of volume * OI)
         liquidity = np.log1p(fit_df['volume'].fillna(0) * fit_df['OI'].fillna(0) + 1)
@@ -734,12 +758,12 @@ def create_3d_surface_plot(df, surface_params, spot):
     return fig
 
 
-def create_skew_plots(df, surface_params, spot):
+def create_skew_plots(df, surface_params, spot, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create skew curves: IV vs strike for each expiry.
     Shows SVI fit + market data points, highlights outliers.
     """
-    fit_df = filter_options_for_fitting(df)
+    fit_df = filter_options_for_fitting(df, min_volume, min_oi, max_last_trade_age_days)
     expiries = sorted(surface_params.keys(), key=lambda x: surface_params[x]['DTE'])
 
     n_expiries = min(len(expiries), 6)  # Show up to 6 expiries
@@ -828,7 +852,7 @@ def create_skew_plots(df, surface_params, spot):
     return fig
 
 
-def create_term_structure_plot(df, surface_params, spot):
+def create_term_structure_plot(df, surface_params, spot, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create term structure plot: ATM IV vs time to expiry.
     Shows current ATM IVs across expirations.
@@ -863,7 +887,7 @@ def create_term_structure_plot(df, surface_params, spot):
     ))
 
     # Add actual market ATM data points
-    fit_df = filter_options_for_fitting(df)
+    fit_df = filter_options_for_fitting(df, min_volume, min_oi, max_last_trade_age_days)
     atm_mask = (fit_df['moneyness'] > 0.95) & (fit_df['moneyness'] < 1.05)
     atm_data = fit_df[atm_mask].groupby('expiration').agg({
         'IV': 'mean',
@@ -893,14 +917,20 @@ def create_term_structure_plot(df, surface_params, spot):
 # 4. MISPRICING DETECTION
 # =============================================================================
 
-def detect_mispricings(df, surface_params, spot, threshold_vols=1.0):
+def detect_mispricings(df, surface_params, spot, threshold_vols=1.0, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Detect mispriced options by comparing market IV to model IV.
     Flag anomalies where |spread| > max(threshold_vols, bid-ask width).
 
     Returns ranked DataFrame of rich/cheap strikes with liquidity metrics.
+
+    Parameters:
+    - threshold_vols: Threshold in vol points for mispricing detection
+    - min_volume: Minimum volume filter
+    - min_oi: Minimum open interest filter
+    - max_last_trade_age_days: Maximum age of last trade (None to disable)
     """
-    fit_df = filter_options_for_fitting(df)
+    fit_df = filter_options_for_fitting(df, min_volume, min_oi, max_last_trade_age_days)
 
     if len(fit_df) == 0 or not surface_params:
         return pd.DataFrame()
@@ -1087,16 +1117,16 @@ def calculate_summary_metrics(df, surface_params, spot):
 # 6. MAIN DASHBOARD
 # =============================================================================
 
-def create_dashboard(df, surface_params, spot, mispricing_df, metrics):
+def create_dashboard(df, surface_params, spot, mispricing_df, metrics, min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create combined interactive dashboard with all visualizations.
     """
     from plotly.subplots import make_subplots
 
     # Create individual plots
-    surface_fig = create_3d_surface_plot(df, surface_params, spot)
-    skew_fig = create_skew_plots(df, surface_params, spot)
-    term_fig = create_term_structure_plot(df, surface_params, spot)
+    surface_fig = create_3d_surface_plot(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
+    skew_fig = create_skew_plots(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
+    term_fig = create_term_structure_plot(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
     mispricing_fig = create_mispricing_table(mispricing_df)
 
     return {
@@ -1126,7 +1156,8 @@ def export_to_csv(mispricing_df, metrics, output_path):
 # 7. MAIN EXECUTION
 # =============================================================================
 
-def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=None):
+def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=None,
+                  min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Run complete volatility surface analysis.
 
@@ -1135,6 +1166,9 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
     - output_dir: Directory for output files
     - use_sample: Use sample data instead of live API (for testing only)
     - csv_path: Load data from CSV file instead of API
+    - min_volume: Minimum volume filter (set to 0 to disable)
+    - min_oi: Minimum open interest filter (set to 0 to disable)
+    - max_last_trade_age_days: Maximum age of last trade in days (set to None to disable freshness filter)
     """
     print("=" * 60)
     print("UNG OPTIONS VOLATILITY SURFACE ANALYSIS")
@@ -1149,7 +1183,8 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
 
     # 2. Surface Calibration
     print("\n[2/5] Calibrating SVI volatility surface...")
-    surface_params, fit_qualities = calibrate_full_surface(df)
+    print(f"    Filters: min_volume={min_volume}, min_oi={min_oi}, max_trade_age={max_last_trade_age_days} days")
+    surface_params, fit_qualities = calibrate_full_surface(df, min_volume, min_oi, max_last_trade_age_days)
     print(f"    Calibrated {len(surface_params)} expiry slices")
 
     # 3. Summary Metrics
@@ -1162,7 +1197,9 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
 
     # 4. Mispricing Detection
     print("\n[4/5] Detecting mispricings...")
-    mispricing_df = detect_mispricings(df, surface_params, spot)
+    mispricing_df = detect_mispricings(df, surface_params, spot, threshold_vols=1.0,
+                                       min_volume=min_volume, min_oi=min_oi,
+                                       max_last_trade_age_days=max_last_trade_age_days)
     n_cheap = len(mispricing_df[mispricing_df['signal'] == 'CHEAP'])
     n_rich = len(mispricing_df[mispricing_df['signal'] == 'RICH'])
     print(f"    Found {len(mispricing_df)} mispriced options")
@@ -1170,7 +1207,8 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
 
     # 5. Create Visualizations
     print("\n[5/5] Creating visualizations...")
-    dashboard = create_dashboard(df, surface_params, spot, mispricing_df, metrics)
+    dashboard = create_dashboard(df, surface_params, spot, mispricing_df, metrics,
+                                 min_volume, min_oi, max_last_trade_age_days)
 
     # Save HTML files
     dashboard['surface'].write_html(f"{output_dir}/ung_vol_surface_3d.html")
@@ -1207,4 +1245,14 @@ if __name__ == "__main__":
     script_dir = os.path.dirname(os.path.abspath(__file__))
     output_dir = os.path.join(script_dir, '..', 'output')
     os.makedirs(output_dir, exist_ok=True)
-    results = run_analysis(export_csv=True, output_dir=output_dir)
+
+    # Run with filters for executable opportunities
+    # min_volume=0: no volume filter (set higher for more liquid options)
+    # max_last_trade_age_days=1: only use options traded within last 1 trading day
+    results = run_analysis(
+        export_csv=True,
+        output_dir=output_dir,
+        min_volume=0,
+        min_oi=0,
+        max_last_trade_age_days=1
+    )
