@@ -279,11 +279,12 @@ def load_option_data_from_csv(filepath, spot=None):
     return df, spot, expirations
 
 
-def get_ung_option_chain(use_sample=False, csv_path=None, spot=None):
+def get_ung_option_chain(ticker='UNG', use_sample=False, csv_path=None, spot=None):
     """
-    Get UNG option chain data via yfinance API.
+    Get option chain data via yfinance API.
 
     Parameters:
+    - ticker: Ticker symbol (e.g., 'UNG', 'USO')
     - use_sample: If True, use sample data (for offline testing only)
     - csv_path: Path to CSV file with option data (alternative source)
     - spot: Override spot price
@@ -301,22 +302,22 @@ def get_ung_option_chain(use_sample=False, csv_path=None, spot=None):
     # PRIMARY: Live yfinance data
     print("    Fetching live data from Yahoo Finance via yfinance...")
     try:
-        ticker = yf.Ticker("UNG")
+        ticker_obj = yf.Ticker(ticker.upper())
 
         # Get current spot price and market time
-        hist = ticker.history(period="1d")
+        hist = ticker_obj.history(period="1d")
         spot = hist['Close'].iloc[-1]
         data_date = hist.index[-1].strftime('%Y-%m-%d')
         print(f"    Data from: {data_date} market close")
 
         # Get all available expiration dates
-        expirations = ticker.options
+        expirations = ticker_obj.options
 
         all_options = []
 
         for exp_date in expirations:
             try:
-                opt_chain = ticker.option_chain(exp_date)
+                opt_chain = ticker_obj.option_chain(exp_date)
 
                 # Process calls
                 calls = opt_chain.calls.copy()
@@ -336,7 +337,7 @@ def get_ung_option_chain(use_sample=False, csv_path=None, spot=None):
                 continue
 
         if not all_options:
-            raise ValueError("No option data retrieved for UNG")
+            raise ValueError(f"No option data retrieved for {ticker.upper()}")
 
         # Combine all options
         df = pd.concat(all_options, ignore_index=True)
@@ -675,7 +676,7 @@ def interpolate_surface(K, T, spot, surface_params):
 # 3. VISUALIZATION
 # =============================================================================
 
-def create_3d_surface_plot(df, surface_params, spot, min_volume=0, min_oi=0, max_last_trade_age_days=1):
+def create_3d_surface_plot(df, surface_params, spot, ticker='UNG', min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create 3D mesh plot of volatility surface.
     X = moneyness (K/S), Y = DTE, Z = IV
@@ -741,7 +742,7 @@ def create_3d_surface_plot(df, surface_params, spot, min_volume=0, min_oi=0, max
 
     fig.update_layout(
         title=dict(
-            text=f'UNG Implied Volatility Surface (Spot: ${spot:.2f})',
+            text=f'{ticker.upper()} Implied Volatility Surface (Spot: ${spot:.2f})',
             font=dict(size=20)
         ),
         scene=dict(
@@ -852,7 +853,7 @@ def create_skew_plots(df, surface_params, spot, min_volume=0, min_oi=0, max_last
     return fig
 
 
-def create_term_structure_plot(df, surface_params, spot, min_volume=0, min_oi=0, max_last_trade_age_days=1):
+def create_term_structure_plot(df, surface_params, spot, ticker='UNG', min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create term structure plot: ATM IV vs time to expiry.
     Shows current ATM IVs across expirations.
@@ -902,7 +903,7 @@ def create_term_structure_plot(df, surface_params, spot, min_volume=0, min_oi=0,
     ))
 
     fig.update_layout(
-        title=dict(text=f'ATM Volatility Term Structure (Spot: ${spot:.2f})', font=dict(size=20)),
+        title=dict(text=f'{ticker.upper()} ATM Volatility Term Structure (Spot: ${spot:.2f})', font=dict(size=20)),
         xaxis_title='Days to Expiry',
         yaxis_title='ATM Implied Volatility (%)',
         height=500,
@@ -1117,16 +1118,16 @@ def calculate_summary_metrics(df, surface_params, spot):
 # 6. MAIN DASHBOARD
 # =============================================================================
 
-def create_dashboard(df, surface_params, spot, mispricing_df, metrics, min_volume=0, min_oi=0, max_last_trade_age_days=1):
+def create_dashboard(df, surface_params, spot, mispricing_df, metrics, ticker='UNG', min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Create combined interactive dashboard with all visualizations.
     """
     from plotly.subplots import make_subplots
 
     # Create individual plots
-    surface_fig = create_3d_surface_plot(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
+    surface_fig = create_3d_surface_plot(df, surface_params, spot, ticker, min_volume, min_oi, max_last_trade_age_days)
     skew_fig = create_skew_plots(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
-    term_fig = create_term_structure_plot(df, surface_params, spot, min_volume, min_oi, max_last_trade_age_days)
+    term_fig = create_term_structure_plot(df, surface_params, spot, ticker, min_volume, min_oi, max_last_trade_age_days)
     mispricing_fig = create_mispricing_table(mispricing_df)
 
     return {
@@ -1156,12 +1157,13 @@ def export_to_csv(mispricing_df, metrics, output_path):
 # 7. MAIN EXECUTION
 # =============================================================================
 
-def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=None,
+def run_analysis(ticker='UNG', export_csv=True, output_dir='.', use_sample=False, csv_path=None,
                   min_volume=0, min_oi=0, max_last_trade_age_days=1):
     """
     Run complete volatility surface analysis.
 
     Parameters:
+    - ticker: Ticker symbol (e.g., 'UNG', 'USO')
     - export_csv: Export mispricing data to CSV
     - output_dir: Directory for output files
     - use_sample: Use sample data instead of live API (for testing only)
@@ -1171,12 +1173,12 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
     - max_last_trade_age_days: Maximum age of last trade in days (set to None to disable freshness filter)
     """
     print("=" * 60)
-    print("UNG OPTIONS VOLATILITY SURFACE ANALYSIS")
+    print(f"{ticker.upper()} OPTIONS VOLATILITY SURFACE ANALYSIS")
     print("=" * 60)
 
     # 1. Data Ingestion
-    print("\n[1/5] Fetching UNG option chain data...")
-    df, spot, expirations = get_ung_option_chain(use_sample=use_sample, csv_path=csv_path)
+    print(f"\n[1/5] Fetching {ticker.upper()} option chain data...")
+    df, spot, expirations = get_ung_option_chain(ticker=ticker, use_sample=use_sample, csv_path=csv_path)
     print(f"    Spot price: ${spot:.2f}")
     print(f"    Expirations available: {len(expirations)}")
     print(f"    Total options: {len(df)}")
@@ -1207,23 +1209,24 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
 
     # 5. Create Visualizations
     print("\n[5/5] Creating visualizations...")
-    dashboard = create_dashboard(df, surface_params, spot, mispricing_df, metrics,
+    dashboard = create_dashboard(df, surface_params, spot, mispricing_df, metrics, ticker,
                                  min_volume, min_oi, max_last_trade_age_days)
 
     # Save HTML files
-    dashboard['surface'].write_html(f"{output_dir}/ung_vol_surface_3d.html")
-    dashboard['skew'].write_html(f"{output_dir}/ung_vol_skew.html")
-    dashboard['term_structure'].write_html(f"{output_dir}/ung_vol_term_structure.html")
-    dashboard['mispricings'].write_html(f"{output_dir}/ung_mispricings_table.html")
+    ticker_lower = ticker.lower()
+    dashboard['surface'].write_html(f"{output_dir}/{ticker_lower}_vol_surface_3d.html")
+    dashboard['skew'].write_html(f"{output_dir}/{ticker_lower}_vol_skew.html")
+    dashboard['term_structure'].write_html(f"{output_dir}/{ticker_lower}_vol_term_structure.html")
+    dashboard['mispricings'].write_html(f"{output_dir}/{ticker_lower}_mispricings_table.html")
 
-    print(f"\n    Saved: ung_vol_surface_3d.html")
-    print(f"    Saved: ung_vol_skew.html")
-    print(f"    Saved: ung_vol_term_structure.html")
-    print(f"    Saved: ung_mispricings_table.html")
+    print(f"\n    Saved: {ticker_lower}_vol_surface_3d.html")
+    print(f"    Saved: {ticker_lower}_vol_skew.html")
+    print(f"    Saved: {ticker_lower}_vol_term_structure.html")
+    print(f"    Saved: {ticker_lower}_mispricings_table.html")
 
     # Export CSV
     if export_csv and len(mispricing_df) > 0:
-        export_to_csv(mispricing_df, metrics, f"{output_dir}/ung_mispricings.csv")
+        export_to_csv(mispricing_df, metrics, f"{output_dir}/{ticker_lower}_mispricings.csv")
 
     print("\n" + "=" * 60)
     print("ANALYSIS COMPLETE")
@@ -1242,17 +1245,25 @@ def run_analysis(export_csv=True, output_dir='.', use_sample=False, csv_path=Non
 
 if __name__ == "__main__":
     import os
+    import argparse
+
+    parser = argparse.ArgumentParser(description='Options Volatility Surface Analysis')
+    parser.add_argument('--ticker', type=str, default='UNG', help='Ticker symbol (default: UNG)')
+    parser.add_argument('--min-volume', type=int, default=0, help='Minimum volume filter (default: 0)')
+    parser.add_argument('--min-oi', type=int, default=0, help='Minimum open interest filter (default: 0)')
+    parser.add_argument('--max-trade-age', type=int, default=1, help='Max last trade age in days (default: 1)')
+    args = parser.parse_args()
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
     output_dir = os.path.join(script_dir, '..', 'output')
     os.makedirs(output_dir, exist_ok=True)
 
     # Run with filters for executable opportunities
-    # min_volume=0: no volume filter (set higher for more liquid options)
-    # max_last_trade_age_days=1: only use options traded within last 1 trading day
     results = run_analysis(
+        ticker=args.ticker,
         export_csv=True,
         output_dir=output_dir,
-        min_volume=0,
-        min_oi=0,
-        max_last_trade_age_days=1
+        min_volume=args.min_volume,
+        min_oi=args.min_oi,
+        max_last_trade_age_days=args.max_trade_age
     )
