@@ -1,11 +1,11 @@
-# ung-vol-surface
+# open-vol-surface
 
-**An interactive implied-volatility surface explorer for any US-listed options ticker.**
-Pull a live option chain, fit an arbitrage-free SVI surface, and view it in 3D, by skew,
-and by term structure.
+**An open, interactive implied-volatility surface explorer for any US-listed options
+ticker.** Pull a live option chain, fit an arbitrage-free SVI surface, and view it in 3D, by
+skew, and by term structure.
 
 ```bash
-python src/ung_vol_surface.py --ticker SPY
+python src/vol_surface.py --ticker SPY
 ```
 
 ## Why I built it
@@ -13,7 +13,7 @@ python src/ung_vol_surface.py --ticker SPY
 I wanted to look at the implied-vol surface for tickers my investment club was kicking
 around, and the free tools are thin, paywalled, or wired to one ETF. The good surfaces sit
 behind an institutional terminal. So I built a small, runnable viewer that takes any ticker
-on Yahoo Finance. UNG was the first ticker I wired up, which is where the name comes from.
+on Yahoo Finance. UNG was the first ticker I wired up, and it stays the default.
 
 ## What it does
 
@@ -25,11 +25,11 @@ on Yahoo Finance. UNG was the first ticker I wired up, which is where the name c
    `w(k) = a + b·[ρ(k−m) + √((k−m)² + σ²)]`, total variance against log-moneyness.
 4. **Renders** three interactive Plotly views: the 3D surface, the per-expiry skew with the
    SVI fit over the market quotes, and the ATM term structure.
-5. **Flags off-surface contracts** where market IV leaves the fitted model IV by more than the
-   bid-ask width, ranked by liquidity.
+5. **Surfaces model-vs-market disagreement**: contracts whose quoted IV sits far from the SVI
+   fit (beyond the bid-ask width), so you can see where the market and the model part ways.
 
-The point is the surface itself. The off-surface flagging is a bonus you can ignore; the tool
-exists to see the shape.
+The point is the surface itself. The disagreement view is a secondary read you can ignore; it
+shows where quotes sit off the model, not a set of trades to put on.
 
 ## Why SVI
 
@@ -40,8 +40,8 @@ surface you can read across strikes and expiries.
 ## Install
 
 ```bash
-git clone https://github.com/Keyan-sm/ung-vol-surface.git
-cd ung-vol-surface
+git clone https://github.com/Keyan-sm/open-vol-surface.git
+cd open-vol-surface
 pip install -r requirements.txt
 ```
 
@@ -50,8 +50,8 @@ pip install -r requirements.txt
 **Command line** (live data, best during US market hours):
 
 ```bash
-python src/ung_vol_surface.py --ticker SPY        # any options ticker: AAPL, USO, UNG, ...
-python src/ung_vol_surface.py --ticker AAPL --min-volume 10 --min-oi 50
+python src/vol_surface.py --ticker SPY        # any options ticker: AAPL, USO, UNG, ...
+python src/vol_surface.py --ticker AAPL --min-volume 10 --min-oi 50
 ```
 
 | Flag | Meaning | Default |
@@ -67,7 +67,7 @@ Charts (`*.html`) and CSVs land in `output/`, prefixed with the ticker.
 
 ```python
 import sys; sys.path.insert(0, "src")
-from ung_vol_surface import run_analysis
+from vol_surface import run_analysis
 
 results = run_analysis(ticker="SPY", use_sample=True, output_dir="output")
 print(results["metrics"])          # ATM IV, 25d skew, term slope, vol regime
@@ -79,6 +79,9 @@ print(results["metrics"])          # ATM IV, 25d skew, term slope, vol regime
 python src/app.py          # Flask API on localhost, then open web/index.html
 ```
 
+`analyze_trade.py` is a worked example: it reads one contract off the surface and prints the
+SVI model IV against the market, a small look at where the two disagree.
+
 ## Output
 
 For `--ticker SPY`, the run writes to `output/`:
@@ -88,18 +91,18 @@ For `--ticker SPY`, the run writes to `output/`:
 | `spy_vol_surface_3d.html` | 3D volatility surface mesh + market quotes colored by liquidity |
 | `spy_vol_skew.html` | IV smile per expiry: SVI fit, market points, >2σ outliers |
 | `spy_vol_term_structure.html` | ATM IV term structure |
-| `spy_mispricings_table.html` | Off-surface contracts, ranked |
+| `spy_mispricings_table.html` | Contracts that disagree with the model, ranked |
 | `spy_mispricings.csv` / `_summary.csv` | The same data plus summary metrics |
 
 ## Project structure
 
 ```
-ung-vol-surface/
+open-vol-surface/
 ├── src/
-│   ├── ung_vol_surface.py   # core: any-ticker data, Black-Scholes IV, SVI fit, viz
+│   ├── vol_surface.py       # core: any-ticker data, Black-Scholes IV, SVI fit, viz
 │   └── app.py               # Flask API for the web dashboard
 ├── web/index.html           # browser dashboard
-├── analyze_trade.py         # worked single-contract example
+├── analyze_trade.py         # worked single-contract example (model vs market)
 ├── tests/test_svi_smoke.py  # offline smoke test (sample data -> SVI fit is finite & arb-free)
 ├── output/                  # generated charts (*.html) and CSVs
 ├── requirements.txt

@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import ung_vol_surface as u  # noqa: E402
+import vol_surface as u  # noqa: E402
 
 
 def _one_slice():
