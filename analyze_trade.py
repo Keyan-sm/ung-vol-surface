@@ -3,10 +3,10 @@
 import sys
 sys.path.insert(0, 'src')
 
-from ung_vol_surface import get_ung_option_chain, calibrate_full_surface, interpolate_surface
+from ung_vol_surface import get_option_chain, calibrate_full_surface, interpolate_surface
 
 # Get data and calibrate surface
-df, spot, _ = get_ung_option_chain()
+df, spot, _ = get_option_chain()
 surface_params, _ = calibrate_full_surface(df, min_volume=0, min_oi=0, max_last_trade_age_days=None)
 
 # Get model IV for 19.0 put on Feb 20

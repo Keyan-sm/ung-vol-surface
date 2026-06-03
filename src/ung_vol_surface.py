@@ -1,8 +1,8 @@
 """
-UNG Options Volatility Surface Tool
-====================================
-Pulls UNG option chain data, fits SVI volatility surface,
-creates interactive visualizations, and detects mispricings.
+Options Volatility Surface Tool
+===============================
+Pulls an option chain for any ticker, fits an arbitrage-free SVI surface,
+and renders interactive 3D / skew / term-structure visualizations.
 """
 
 import numpy as np
@@ -136,7 +136,7 @@ def calc_iv_vectorized(df, spot, r=0.05, use_mid_price=True):
 
 def generate_sample_option_data(spot=14.50, num_expiries=6):
     """
-    Generate realistic sample UNG option chain data for testing.
+    Generate realistic sample option chain data for testing.
     Includes realistic IV smile, term structure, and liquidity patterns.
     """
     np.random.seed(42)  # For reproducibility
@@ -279,7 +279,7 @@ def load_option_data_from_csv(filepath, spot=None):
     return df, spot, expirations
 
 
-def get_ung_option_chain(ticker='UNG', use_sample=False, csv_path=None, spot=None):
+def get_option_chain(ticker='UNG', use_sample=False, csv_path=None, spot=None):
     """
     Get option chain data via yfinance API.
 
@@ -400,6 +400,10 @@ def get_ung_option_chain(ticker='UNG', use_sample=False, csv_path=None, spot=Non
         print(f"    Warning: Could not fetch live data ({e})")
         print("    Falling back to sample data...")
         return generate_sample_option_data(spot=spot or 14.50)
+
+
+# Backward-compatible alias; the chain loader was named get_ung_option_chain originally.
+get_ung_option_chain = get_option_chain
 
 
 def filter_options_for_fitting(df, min_volume=0, min_oi=0, max_last_trade_age_days=None):
@@ -1178,7 +1182,7 @@ def run_analysis(ticker='UNG', export_csv=True, output_dir='.', use_sample=False
 
     # 1. Data Ingestion
     print(f"\n[1/5] Fetching {ticker.upper()} option chain data...")
-    df, spot, expirations = get_ung_option_chain(ticker=ticker, use_sample=use_sample, csv_path=csv_path)
+    df, spot, expirations = get_option_chain(ticker=ticker, use_sample=use_sample, csv_path=csv_path)
     print(f"    Spot price: ${spot:.2f}")
     print(f"    Expirations available: {len(expirations)}")
     print(f"    Total options: {len(df)}")

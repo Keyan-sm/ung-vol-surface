@@ -1,38 +1,41 @@
 # ung-vol-surface
 
-**Fits an arbitrage-constrained implied-volatility surface for UNG (United States Natural
-Gas Fund) options, then flags contracts that look mispriced against the fitted surface.**
-Pulls live option chains from Yahoo Finance, computes IV from executable bid/ask mids,
-calibrates the **SVI** parameterization per expiry under no-arbitrage constraints, and
-renders interactive Plotly charts.
+**An interactive implied-volatility surface explorer for any US-listed options ticker.**
+Pull a live option chain, fit an arbitrage-free SVI surface, and view it in 3D, by skew,
+and by term structure.
 
 ```bash
-python src/ung_vol_surface.py --ticker UNG
+python src/ung_vol_surface.py --ticker SPY
 ```
+
+## Why I built it
+
+I wanted to look at the implied-vol surface for tickers my investment club was kicking
+around, and the free tools are thin, paywalled, or wired to one ETF. The good surfaces sit
+behind an institutional terminal. So I built a small, runnable viewer that takes any ticker
+on Yahoo Finance. UNG was the first ticker I wired up, which is where the name comes from.
 
 ## What it does
 
-1. **Ingests** the full UNG option chain from Yahoo Finance (`yfinance`). It falls back to
-   built-in sample data when the API is down, and reads a CSV instead if you point it at one.
-2. **Computes implied vol** from the bid/ask mid (an executable price) by inverting
-   Black-Scholes with a bisection solver, rather than the often-stale `lastPrice` or vendor
-   IV. It uses vendor IV only as a bounded fallback.
-3. **Calibrates SVI** per expiry slice:
-   `w(k) = a + b·[ρ(k−m) + √((k−m)² + σ²)]`, total variance against log-moneyness `k`.
-   A global search (`differential_evolution`) feeds a local optimizer (SLSQP), under
-   volume-weighted least squares.
-4. **Enforces no-arbitrage** on every slice: `b ≥ 0`, `|ρ| < 1`, `σ > 0`, and
-   `a + b·σ·√(1−ρ²) ≥ 0`, which keeps total variance non-negative across strikes.
-5. **Assembles the surface** by interpolating across expiries in total-variance space.
-6. **Detects mispricings**: it flags a contract when its market IV leaves the fitted model IV
-   by more than `max(threshold, bid-ask width in IV)`, and ranks the rich/cheap candidates by
-   liquidity.
+1. **Pulls** the option chain for any ticker from Yahoo Finance (`yfinance`), reads a CSV, or
+   runs on built-in sample data offline.
+2. **Computes implied vol** from the bid/ask mid by inverting Black-Scholes with a bisection
+   solver, so the IV reflects an executable price instead of a stale last trade.
+3. **Fits SVI** per expiry under no-arbitrage constraints:
+   `w(k) = a + b·[ρ(k−m) + √((k−m)² + σ²)]`, total variance against log-moneyness.
+4. **Renders** three interactive Plotly views: the 3D surface, the per-expiry skew with the
+   SVI fit over the market quotes, and the ATM term structure.
+5. **Flags off-surface contracts** where market IV leaves the fitted model IV by more than the
+   bid-ask width, ranked by liquidity.
+
+The point is the surface itself. The off-surface flagging is a bonus you can ignore; the tool
+exists to see the shape.
 
 ## Why SVI
 
-SVI fits each volatility smile with five interpretable parameters and, under the constraints
-above, stays free of static (butterfly) arbitrage. That makes it a standard, defensible way
-to turn a noisy set of quoted option prices into a smooth, queryable surface.
+SVI fits each smile with five interpretable parameters and, under the constraints above, stays
+free of static (butterfly) arbitrage. That turns a noisy set of quoted prices into a smooth
+surface you can read across strikes and expiries.
 
 ## Install
 
@@ -47,8 +50,8 @@ pip install -r requirements.txt
 **Command line** (live data, best during US market hours):
 
 ```bash
-python src/ung_vol_surface.py --ticker UNG          # any ticker, e.g. USO
-python src/ung_vol_surface.py --min-volume 10 --min-oi 50 --max-trade-age 1
+python src/ung_vol_surface.py --ticker SPY        # any options ticker: AAPL, USO, UNG, ...
+python src/ung_vol_surface.py --ticker AAPL --min-volume 10 --min-oi 50
 ```
 
 | Flag | Meaning | Default |
@@ -58,48 +61,45 @@ python src/ung_vol_surface.py --min-volume 10 --min-oi 50 --max-trade-age 1
 | `--min-oi` | Minimum open interest | `0` |
 | `--max-trade-age` | Max age (days) of a quote's last trade | `1` |
 
-Charts (`*.html`) and CSVs land in `output/`.
+Charts (`*.html`) and CSVs land in `output/`, prefixed with the ticker.
 
-**Python API** (programmatic, offline):
+**Python API** (offline, deterministic sample data):
 
 ```python
 import sys; sys.path.insert(0, "src")
 from ung_vol_surface import run_analysis
 
-# Offline, deterministic sample data, no network needed:
-results = run_analysis(ticker="UNG", use_sample=True, output_dir="output")
+results = run_analysis(ticker="SPY", use_sample=True, output_dir="output")
 print(results["metrics"])          # ATM IV, 25d skew, term slope, vol regime
-print(results["mispricing_df"].head())
 ```
 
-**Web dashboard** (analyze any ticker in the browser):
+**Web dashboard** (explore any ticker in the browser):
 
 ```bash
 python src/app.py          # Flask API on localhost, then open web/index.html
 ```
 
-`analyze_trade.py` works one example end to end: it compares the SVI model IV against the
-market IV for a specific contract to argue a rich/cheap case.
-
 ## Output
 
-| File (in `output/`) | Description |
+For `--ticker SPY`, the run writes to `output/`:
+
+| File | View |
 | --- | --- |
-| `ung_vol_surface_3d.html` | 3D volatility surface mesh + market quotes colored by liquidity |
-| `ung_vol_skew.html` | IV smile per expiry: SVI fit, market points, >2σ outliers |
-| `ung_vol_term_structure.html` | ATM IV term structure |
-| `ung_mispricings_table.html` | Ranked rich/cheap table |
-| `ung_mispricings.csv` / `_summary.csv` | Mispricing rows + summary metrics |
+| `spy_vol_surface_3d.html` | 3D volatility surface mesh + market quotes colored by liquidity |
+| `spy_vol_skew.html` | IV smile per expiry: SVI fit, market points, >2σ outliers |
+| `spy_vol_term_structure.html` | ATM IV term structure |
+| `spy_mispricings_table.html` | Off-surface contracts, ranked |
+| `spy_mispricings.csv` / `_summary.csv` | The same data plus summary metrics |
 
 ## Project structure
 
 ```
 ung-vol-surface/
 ├── src/
-│   ├── ung_vol_surface.py   # core: data, Black-Scholes IV, SVI calibration, viz, mispricing
+│   ├── ung_vol_surface.py   # core: any-ticker data, Black-Scholes IV, SVI fit, viz
 │   └── app.py               # Flask API for the web dashboard
 ├── web/index.html           # browser dashboard
-├── analyze_trade.py         # worked single-trade example
+├── analyze_trade.py         # worked single-contract example
 ├── tests/test_svi_smoke.py  # offline smoke test (sample data -> SVI fit is finite & arb-free)
 ├── output/                  # generated charts (*.html) and CSVs
 ├── requirements.txt
